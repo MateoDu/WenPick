@@ -119,4 +119,11 @@ shiwen/
 
 ## 📄 License
 
-当前仓库未附加开源许可证。如需公开发布，建议补充 `LICENSE`（例如 MIT）。
+本项目采用 [MIT License](LICENSE) 开源。
+
+```
+MIT License
+Copyright (c) 2026 Mutu_Du
+```
+
+你可以自由使用、修改、分发（包括商业用途），只需保留版权声明与许可声明。

@@ -122,4 +122,11 @@ This project is intended for personal learning and content backup only. Please c
 
 ## 📄 License
 
-No open-source license is attached yet. If you plan to publish this repository, consider adding a `LICENSE` file (e.g., MIT).
+This project is released under the [MIT License](LICENSE).
+
+```
+MIT License
+Copyright (c) 2026 Mutu_Du
+```
+
+You are free to use, modify, and distribute it (including commercial use), provided the copyright and license notices are retained.
