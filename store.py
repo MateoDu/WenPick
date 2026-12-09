@@ -10,7 +10,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
     biz TEXT PRIMARY KEY,
     nickname TEXT,
-    updated_at TEXT
+    updated_at TEXT,
+    complete INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS articles (
     biz TEXT NOT NULL,
@@ -36,6 +37,10 @@ class Store:
         self.lock = threading.Lock()
         self.conn = sqlite3.connect(db_path, check_same_thread=False)
         self.conn.executescript(SCHEMA)
+        # 兼容旧库：补充 complete 列
+        cols = [r[1] for r in self.conn.execute("PRAGMA table_info(accounts)")]
+        if "complete" not in cols:
+            self.conn.execute("ALTER TABLE accounts ADD COLUMN complete INTEGER NOT NULL DEFAULT 0")
         self.conn.commit()
 
     # ---------- 公众号 ----------
@@ -52,6 +57,21 @@ class Store:
         with self.lock:
             row = self.conn.execute("SELECT nickname FROM accounts WHERE biz=?", (biz,)).fetchone()
         return row[0] if row else None
+
+    def set_complete(self, biz: str, complete: bool) -> None:
+        """标记该公众号是否已完整抓取到历史末尾。"""
+        with self.lock:
+            self.conn.execute(
+                "INSERT INTO accounts(biz, complete, updated_at) VALUES(?,?,?) "
+                "ON CONFLICT(biz) DO UPDATE SET complete=excluded.complete, updated_at=excluded.updated_at",
+                (biz, 1 if complete else 0, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+            )
+            self.conn.commit()
+
+    def is_complete(self, biz: str) -> bool:
+        with self.lock:
+            row = self.conn.execute("SELECT complete FROM accounts WHERE biz=?", (biz,)).fetchone()
+        return bool(row[0]) if row else False
 
     # ---------- 文章 ----------
     def upsert_articles(self, biz: str, rows: list[dict]) -> int:

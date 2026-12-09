@@ -137,7 +137,10 @@ def run_fetch(client: wxapi.WxClient, st: store_mod.Store, biz: str,
     known = st.known_mids(biz)
     seen_run: set[tuple[str, str]] = set()
     start_total = st.count(biz)
-    offset, page, new_total = 0, 0, 0
+    # 只有"曾经完整抓到过末尾"的公众号，才允许首页全旧时提前结束；
+    # 否则可能只抓过前几页，后面的页会被误判为没有新内容。
+    can_early_stop = incremental and st.is_complete(biz)
+    offset, page, new_total, finished = 0, 0, 0, False
     while page < max_pages:
         if should_stop and should_stop():
             log("已停止抓取")
@@ -145,6 +148,7 @@ def run_fetch(client: wxapi.WxClient, st: store_mod.Store, biz: str,
         rows, _can_continue, next_offset = wxapi.fetch_page(client, offset)
         if not rows:
             log("没有更多文章，已到达历史末尾")
+            finished = True
             break
         fresh = [r for r in rows if (r.get("mid"), r.get("idx")) not in known]
         new_in_run = [r for r in rows if (r.get("mid"), r.get("idx")) not in seen_run]
@@ -159,15 +163,20 @@ def run_fetch(client: wxapi.WxClient, st: store_mod.Store, biz: str,
             progress(page, st.count(biz))
         if not new_in_run:
             log("本页没有新内容，判定已到末尾")
+            finished = True
             break
-        if incremental and not fresh:
-            log("增量模式：遇到全部已存在文章，提前结束")
+        if can_early_stop and not fresh:
+            log("增量模式：首页无新文章，提前结束")
+            finished = True
             break
         if next_offset <= offset:
             log("分页位置未前进，结束")
+            finished = True
             break
         offset = next_offset
         time.sleep(delay + random.random() * 0.8)
+    if finished:
+        st.set_complete(biz, True)
     total = st.count(biz)
     log(f"抓取完成：共 {page} 页，本次新增 {new_total} 篇，库内共 {total} 篇（开工前 {start_total} 篇）")
     return page
