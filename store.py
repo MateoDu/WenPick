@@ -110,6 +110,14 @@ class Store:
             rows = self.conn.execute("SELECT mid, idx FROM articles WHERE biz=?", (biz,)).fetchall()
         return {(r[0], r[1]) for r in rows}
 
+    def get_url(self, biz: str, mid: str, idx: str) -> str | None:
+        """查询已入库文章的完整链接（通常带 chksm，可用于单篇下载）。"""
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT url FROM articles WHERE biz=? AND mid=? AND idx=?", (biz, mid, idx)
+            ).fetchone()
+        return row[0] if row else None
+
     def recent_duplicate_streak(self, biz: str, rows: list[dict], known: set[tuple[str, str]]) -> int:
         """从 offset 页开始，连续已存在的条数（用于增量提前停止）。"""
         streak = 0

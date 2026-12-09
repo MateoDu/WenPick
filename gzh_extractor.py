@@ -50,7 +50,7 @@ SETTINGS_PATH = os.path.join(DATA_DIR, "settings.json")
 DB_PATH = os.path.join(DATA_DIR, "articles.db")
 
 APP_NAME = "拾文"
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.3.0"
 
 
 # ---------------------------------------------------------------- settings
@@ -99,7 +99,8 @@ def resolve_biz(link: str) -> str:
     return biz
 
 
-def acquire_client(biz: str, since_hours: float = 48, log=print) -> wxapi.WxClient:
+def acquire_client(biz: str, since_hours: float = 48, log=print,
+                   attempts: int = 12) -> wxapi.WxClient:
     """扫描微信本地文件获取凭证，并验证可用性。"""
     creds = wxkey.harvest_credentials(target_biz=biz, since_hours=since_hours)
     if not creds:
@@ -107,13 +108,14 @@ def acquire_client(biz: str, since_hours: float = 48, log=print) -> wxapi.WxClie
             "没有在微信本地文件中找到凭证。\n"
             "请先在微信里打开该公众号的任意一篇文章（点开阅读几秒即可），再重试。"
         )
+    attempts = max(1, min(attempts, len(creds)))
     log(f"发现 {len(creds)} 组候选凭证，开始验证…")
     last_err = ""
-    for i, c in enumerate(creds[:12], 1):
+    for i, c in enumerate(creds[:attempts], 1):
         client = wxapi.WxClient(c.uin, c.key, c.pass_ticket, biz)
         if client.verify():
             src = os.path.basename(c.source)
-            log(f"密钥验证成功（候选 {i}/{min(len(creds), 12)}，来源 {src}，"
+            log(f"密钥验证成功（候选 {i}/{attempts}，来源 {src}，"
                 f"密钥 {mask(c.key)}，获取于 "
                 f"{datetime.fromtimestamp(c.clicktime).strftime('%H:%M:%S') if c.clicktime else '未知'}）")
             return client
@@ -259,6 +261,14 @@ def _mid_from_url(url: str) -> str:
         return url
 
 
+def _mid_idx_from_url(url: str) -> tuple[str, str]:
+    try:
+        q = parse_qs(urlparse(url).query)
+        return (q.get("mid") or [""])[0], (q.get("idx") or [""])[0]
+    except Exception:  # noqa: BLE001
+        return "", ""
+
+
 def _ts_from_text(text: str) -> int:
     try:
         return int(datetime.strptime(text, "%Y-%m-%d %H:%M:%S").timestamp())
@@ -320,8 +330,11 @@ class App(tk.Tk):
         ttk.Label(row, text="文章链接：").pack(side="left")
         self.url_var = tk.StringVar()
         ttk.Entry(row, textvariable=self.url_var).pack(side="left", fill="x", expand=True, padx=6)
-        ttk.Button(row, text="解析", command=self.on_parse).pack(side="left")
-        self.biz_var = tk.StringVar(value="未解析")
+        self.btn_single = ttk.Button(row, text="仅下载此篇", command=self.on_download_single)
+        self.btn_single.pack(side="left", padx=2)
+        self.btn_fetch_account = ttk.Button(row, text="抓取该号文章", command=self.on_fetch_account)
+        self.btn_fetch_account.pack(side="left", padx=2)
+        self.biz_var = tk.StringVar(value="未解析（粘贴文章链接后选择下载方式）")
         ttk.Label(f1, textvariable=self.biz_var, foreground="#0a6").pack(anchor="w", padx=12, pady=(0, 4))
 
         f2 = ttk.LabelFrame(top, text=" ② 接口密钥 ")
@@ -381,9 +394,11 @@ class App(tk.Tk):
         ttk.Checkbutton(bar, text="HTML", variable=self.fmt_html).pack(side="left")
         ttk.Checkbutton(bar, text="Markdown", variable=self.fmt_md).pack(side="left")
         ttk.Checkbutton(bar, text="TXT", variable=self.fmt_txt).pack(side="left")
-        self.btn_download = ttk.Button(bar, text="下载选中文章", command=self.on_download)
-        self.btn_download.pack(side="left", padx=8)
-        ttk.Button(bar, text="打开下载目录", command=self.on_open_download_dir).pack(side="left")
+        self.btn_download = ttk.Button(bar, text="下载选中", command=self.on_download)
+        self.btn_download.pack(side="left", padx=(8, 2))
+        self.btn_download_all = ttk.Button(bar, text="下载全部", command=self.on_download_all)
+        self.btn_download_all.pack(side="left", padx=2)
+        ttk.Button(bar, text="打开下载目录", command=self.on_open_download_dir).pack(side="left", padx=(6, 0))
 
         # 表格
         table_frame = ttk.Frame(f_list)
@@ -484,6 +499,12 @@ class App(tk.Tk):
                         messagebox.showwarning(APP_NAME, f"下载结束：成功 {ok} 篇，失败 {fail} 篇，详见日志。")
                     else:
                         messagebox.showinfo(APP_NAME, f"下载完成：成功 {ok} 篇。\n目录：{self.cfg.get('download_dir')}")
+                elif kind == "single_done":
+                    path, title = payload
+                    self._set_busy(False)
+                    self.fetch_var.set("单篇下载完成")
+                    self.log(f"单篇下载完成：{title} -> {path}")
+                    messagebox.showinfo(APP_NAME, f"已下载：\n{title}\n\n{path}")
                 elif kind == "error":
                     self.log("错误：" + payload)
                     messagebox.showerror(APP_NAME, payload)
@@ -496,8 +517,9 @@ class App(tk.Tk):
 
     def _set_busy(self, busy: bool) -> None:
         state = "disabled" if busy else "normal"
-        self.btn_fetch.configure(state=state)
-        self.btn_download.configure(state=state)
+        for btn in (self.btn_single, self.btn_fetch_account,
+                    self.btn_fetch, self.btn_download, self.btn_download_all):
+            btn.configure(state=state)
         self.btn_stop.configure(state="normal" if busy else "disabled")
         if busy:
             self.progress.start(12)
@@ -654,25 +676,169 @@ class App(tk.Tk):
         self._update_counts()
 
     # ---------- actions ----------
-    def on_parse(self) -> None:
+    def _require_link(self) -> str | None:
         link = self.url_var.get().strip()
         if not link:
-            messagebox.showinfo(APP_NAME, "请粘贴公众号文章链接")
+            messagebox.showinfo(APP_NAME, "请先粘贴公众号文章链接")
+            return None
+        if "mp.weixin.qq.com" not in link:
+            messagebox.showerror(APP_NAME, "请粘贴 mp.weixin.qq.com 的公众号文章链接")
+            return None
+        return link
+
+    def _selected_formats(self) -> set[str]:
+        formats = set()
+        if self.fmt_html.get():
+            formats.add("html")
+        if self.fmt_md.get():
+            formats.add("md")
+        if self.fmt_txt.get():
+            formats.add("txt")
+        return formats
+
+    def on_download_single(self) -> None:
+        """方式一：只下载当前链接的这一篇文章（不需要抓取整个公众号）。"""
+        link = self._require_link()
+        if not link:
             return
+        formats = self._selected_formats()
+        if not formats:
+            messagebox.showinfo(APP_NAME, "请至少勾选一种下载格式")
+            return
+        out_dir = self._get_dir(self.dl_dir_var, "downloads")
+        if not out_dir:
+            return
+        self.cfg["download_dir"] = out_dir
+        save_settings(self.cfg)
+
+        self.stop_flag.clear()
+        self._set_busy(True)
+        self.fetch_var.set("单篇下载：准备中…")
+        self.q.put(("log", "开始下载单篇文章…"))
+
+        def work():
+            biz = ""
+            try:
+                biz = resolve_biz(link)
+                self.biz = biz
+                self.q.put(("biz", f"公众号：{biz}"))
+                self.q.put(("log", f"解析成功：__biz = {biz}"))
+            except Exception as e:  # noqa: BLE001
+                self.q.put(("log", f"未能解析 __biz（不影响单篇下载）：{e}"))
+
+            creds = None
+            if self.client and (not biz or self.client.biz == biz) and self.client.verify():
+                creds = (self.client.uin, self.client.key, self.client.pass_ticket)
+            elif biz:
+                self.q.put(("fetch", "单篇下载：尝试获取完整正文…"))
+                try:
+                    client = acquire_client(biz, attempts=4,
+                                            log=lambda m: self.q.put(("log", m)))
+                    self.client = client
+                    creds = (client.uin, client.key, client.pass_ticket)
+                    name = client.nickname()
+                    if name:
+                        self.nickname = name
+                        self.st.set_account(biz, name)
+                        self.q.put(("biz", f"{name}（{biz}）"))
+                except Exception as e:  # noqa: BLE001
+                    self.q.put(("log", f"未获取有效密钥，将下载摘要文本：{e}"))
+
+            # 链接缺少 chksm 时微信会返回“环境异常”，优先使用库内保存的完整链接
+            effective = link
+            try:
+                mid0, idx0 = _mid_idx_from_url(link)
+                if biz and mid0:
+                    stored = self.st.get_url(biz, mid0, idx0 or "1")
+                    if stored and "chksm=" in stored:
+                        effective = stored
+                        self.q.put(("log", "使用库内完整链接（含 chksm）下载"))
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                info = downloader.fetch_article(effective, creds=creds)
+            except Exception:
+                if effective != link:
+                    info = downloader.fetch_article(link, creds=creds)
+                else:
+                    raise
+            link = effective
+            nickname = self.nickname or info.get("author") or "单篇"
+            row = {
+                "url": link, "title": info.get("title", ""),
+                "author": info.get("author", ""), "ts": info.get("ts", 0),
+                "time": datetime.fromtimestamp(info["ts"]).strftime("%Y-%m-%d %H:%M:%S")
+                if info.get("ts") else "",
+            }
+            paths = downloader.save_article(row, nickname, out_dir, formats,
+                                            info=info, creds=creds)
+            if biz:
+                mid, idx = _mid_idx_from_url(link)
+                self.st.upsert_articles(biz, [{
+                    "mid": mid or link, "idx": idx or "1",
+                    "title": row["title"], "url": link, "author": row["author"],
+                    "digest": "", "ts": row["ts"],
+                }])
+                self.q.put(("table_reload", None))
+            extra = "" if info.get("complete") else "（仅摘要）"
+            self.q.put(("log", f"单篇下载完成{extra}：{row['title']}"))
+            self.q.put(("single_done", (paths[0] if paths else out_dir, row["title"])))
+        self._run(work)
+
+    def on_fetch_account(self) -> None:
+        """方式二：抓取该公众号的文章列表（自动获取密钥），抓完在表格中选择全部/部分下载。"""
+        link = self._require_link()
+        if not link:
+            return
+        try:
+            delay = float(self.delay_var.get())
+            max_pages = int(self.pages_var.get())
+        except ValueError:
+            messagebox.showerror(APP_NAME, "间隔和页数必须是数字")
+            return
+        self.cfg.update({"delay": delay, "max_pages": max_pages,
+                         "incremental": self.incremental_var.get()})
+        save_settings(self.cfg)
+
+        self.stop_flag.clear()
+        self._set_busy(True)
+        self.fetch_var.set("准备中…")
 
         def work():
             biz = resolve_biz(link)
             self.biz = biz
-            self.nickname = self.st.get_account(biz) or ""
-            label = f"{self.nickname}（{biz}）" if self.nickname else biz
-            self.q.put(("biz", label))
+            self.q.put(("biz", f"公众号：{biz}"))
             self.q.put(("log", f"解析成功：__biz = {biz}"))
+            self.q.put(("fetch", "获取密钥…"))
+
+            client = None
+            if self.client and self.client.biz == biz and self.client.verify():
+                client = self.client
+                self.q.put(("log", "复用已获取的密钥"))
+            else:
+                client = acquire_client(biz, log=lambda m: self.q.put(("log", m)))
+                self.client = client
+            name = client.nickname()
+            if name:
+                self.nickname = name
+                self.st.set_account(biz, name)
+                self.q.put(("biz", f"{name}（{biz}）"))
+            self.q.put(("key", f"有效（{self.nickname or '已获取'}）"))
+
+            def progress(page, total):
+                self.q.put(("fetch", f"已抓取 {page} 页 / {total} 篇"))
+
+            run_fetch(client, self.st, biz, delay=delay, max_pages=max_pages,
+                      incremental=self.incremental_var.get(),
+                      log=lambda m: self.q.put(("log", m)),
+                      progress=progress,
+                      should_stop=self.stop_flag.is_set)
             self.q.put(("table_reload", None))
         self._run(work)
 
     def on_get_key(self) -> None:
         if not self.biz:
-            messagebox.showinfo(APP_NAME, "请先粘贴文章链接并点『解析』")
+            messagebox.showinfo(APP_NAME, "请先粘贴文章链接并点『抓取该号文章』（或先下载一篇）")
             return
         self.q.put(("key", "获取中…"))
         self.q.put(("log", "开始扫描微信本地文件…"))
@@ -691,7 +857,7 @@ class App(tk.Tk):
 
     def on_fetch(self) -> None:
         if not self.biz:
-            messagebox.showinfo(APP_NAME, "请先解析公众号")
+            messagebox.showinfo(APP_NAME, "请先粘贴链接并点『抓取该号文章』")
             return
         if not self.client:
             messagebox.showinfo(APP_NAME, "请先获取密钥")
@@ -728,31 +894,40 @@ class App(tk.Tk):
         self.fetch_var.set("正在停止…")
 
     def on_download(self) -> None:
+        """下载表格中勾选的文章（部分下载）。"""
         if not self.checked:
             messagebox.showinfo(APP_NAME, "请先勾选要下载的文章（点击列表最左侧方框）")
             return
-        formats = set()
-        if self.fmt_html.get():
-            formats.add("html")
-        if self.fmt_md.get():
-            formats.add("md")
-        if self.fmt_txt.get():
-            formats.add("txt")
-        if not formats:
-            messagebox.showinfo(APP_NAME, "请至少勾选一种下载格式")
-            return
-
         by_key = {self._key(r): r for r in self.rows}
         rows = [by_key[k] for k in by_key if k in self.checked]
         # 按当前显示顺序下载
         order = {self._key(r): i for i, r in enumerate(self.filtered)}
         rows.sort(key=lambda r: order.get(self._key(r), 10 ** 9))
-
         if len(rows) > 100:
-            if not messagebox.askyesno(APP_NAME,
-                                       f"将下载 {len(rows)} 篇文章，预计需要 {len(rows) * 2 // 60 + 1} 分钟以上，继续吗？"):
+            if not messagebox.askyesno(
+                    APP_NAME,
+                    f"将下载 {len(rows)} 篇文章，预计需要 {len(rows) * 2 // 60 + 1} 分钟以上，继续吗？"):
                 return
+        self._start_download(rows)
 
+    def on_download_all(self) -> None:
+        """下载该公众号的全部文章。"""
+        if not self.rows:
+            messagebox.showinfo(APP_NAME, "列表为空，请先抓取该号文章")
+            return
+        rows = list(self.rows)
+        if not messagebox.askyesno(
+                APP_NAME,
+                f"将下载「{self.nickname or self.biz}」的全部 {len(rows)} 篇文章，\n"
+                f"预计需要 {len(rows) * 2 // 60 + 1} 分钟以上，继续吗？"):
+            return
+        self._start_download(rows)
+
+    def _start_download(self, rows: list[dict]) -> None:
+        formats = self._selected_formats()
+        if not formats:
+            messagebox.showinfo(APP_NAME, "请至少勾选一种下载格式")
+            return
         out_dir = self._get_dir(self.dl_dir_var, "downloads")
         if not out_dir:
             return

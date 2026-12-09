@@ -156,6 +156,9 @@ def fetch_article(url: str, session: requests.Session | None = None,
             ts = int(m.group(1))
         plain = _js_field(text, "content_noencode") or ""
         if not plain.strip():
+            if "环境异常" in text:
+                raise ArticleError("触发微信环境验证：链接可能缺少 chksm 参数，或访问过于频繁，"
+                                   "请使用完整文章链接或稍后重试")
             raise ArticleError("未找到正文（可能被删除或需要验证）")
         content_html = "\n".join(
             f"<p>{html_lib.escape(line.strip())}</p>"
