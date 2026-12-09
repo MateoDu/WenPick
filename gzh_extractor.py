@@ -50,7 +50,7 @@ SETTINGS_PATH = os.path.join(DATA_DIR, "settings.json")
 DB_PATH = os.path.join(DATA_DIR, "articles.db")
 
 APP_NAME = "拾文"
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.2"
 
 
 # ---------------------------------------------------------------- settings
@@ -274,7 +274,7 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(f"{APP_NAME} v{APP_VERSION} · 公众号文章提取器")
-        self.geometry("1180x840")
+        self.geometry("1180x880")
         self.minsize(1000, 720)
         try:
             self.tk.call("tk", "scaling", 1.2)
@@ -410,17 +410,38 @@ class App(tk.Tk):
         self.tree.bind("<space>", self._toggle_selected_rows)
         self.search_var.trace_add("write", self._on_search_changed)
 
-        # 导出
-        f4 = ttk.LabelFrame(self, text=" ④ 导出清单 ")
+        # 导出与路径
+        f4 = ttk.LabelFrame(self, text=" ④ 输出路径与导出 ")
         f4.pack(fill="x", **pad)
         row4 = ttk.Frame(f4)
-        row4.pack(fill="x", padx=10, pady=5)
+        row4.pack(fill="x", padx=10, pady=(6, 2))
         ttk.Button(row4, text="导出 Excel", command=lambda: self.on_export("xlsx")).pack(side="left", padx=3)
         ttk.Button(row4, text="导出 CSV", command=lambda: self.on_export("csv")).pack(side="left", padx=3)
         ttk.Button(row4, text="导出 JSON", command=lambda: self.on_export("json")).pack(side="left", padx=3)
         ttk.Button(row4, text="打开导出目录", command=self.on_open_dir).pack(side="left", padx=10)
         self.count_var = tk.StringVar(value="库内文章：0 篇")
         ttk.Label(row4, textvariable=self.count_var).pack(side="right")
+
+        paths = ttk.Frame(f4)
+        paths.pack(fill="x", padx=10, pady=(2, 8))
+        paths.columnconfigure(1, weight=1)
+
+        ttk.Label(paths, text="导出目录：").grid(row=0, column=0, sticky="w", pady=2)
+        self.out_dir_var = tk.StringVar(value=self.cfg.get("out_dir", os.path.join(BASE_DIR, "exports")))
+        out_entry = ttk.Entry(paths, textvariable=self.out_dir_var)
+        out_entry.grid(row=0, column=1, sticky="ew", padx=6, pady=2)
+        out_entry.bind("<FocusOut>", lambda _e: self._persist_dirs())
+        ttk.Button(paths, text="浏览…", width=7,
+                   command=self.choose_export_dir).grid(row=0, column=2, pady=2)
+
+        ttk.Label(paths, text="下载目录：").grid(row=1, column=0, sticky="w", pady=2)
+        self.dl_dir_var = tk.StringVar(
+            value=self.cfg.get("download_dir", os.path.join(BASE_DIR, "downloads")))
+        dl_entry = ttk.Entry(paths, textvariable=self.dl_dir_var)
+        dl_entry.grid(row=1, column=1, sticky="ew", padx=6, pady=2)
+        dl_entry.bind("<FocusOut>", lambda _e: self._persist_dirs())
+        ttk.Button(paths, text="浏览…", width=7,
+                   command=self.choose_download_dir).grid(row=1, column=2, pady=2)
 
         # 日志（可折叠大小）
         f5 = ttk.LabelFrame(self, text=" 日志 ")
@@ -493,6 +514,36 @@ class App(tk.Tk):
                 self.q.put(("done", None))
         self.worker = threading.Thread(target=wrap, daemon=True)
         self.worker.start()
+
+    # ---------- 路径设置 ----------
+    def _persist_dirs(self) -> None:
+        self.cfg["out_dir"] = self.out_dir_var.get().strip()
+        self.cfg["download_dir"] = self.dl_dir_var.get().strip()
+        save_settings(self.cfg)
+
+    def _get_dir(self, var: tk.StringVar, default_name: str) -> str | None:
+        path = var.get().strip() or os.path.join(BASE_DIR, default_name)
+        try:
+            os.makedirs(path, exist_ok=True)
+        except OSError as e:
+            messagebox.showerror(APP_NAME, f"目录不可用：\n{path}\n\n{e}")
+            return None
+        var.set(path)
+        return path
+
+    def choose_export_dir(self) -> None:
+        d = filedialog.askdirectory(parent=self, title="选择导出目录",
+                                    initialdir=self.out_dir_var.get() or BASE_DIR)
+        if d:
+            self.out_dir_var.set(os.path.normpath(d))
+            self._persist_dirs()
+
+    def choose_download_dir(self) -> None:
+        d = filedialog.askdirectory(parent=self, title="选择下载目录",
+                                    initialdir=self.dl_dir_var.get() or BASE_DIR)
+        if d:
+            self.dl_dir_var.set(os.path.normpath(d))
+            self._persist_dirs()
 
     # ---------- 表格 ----------
     def reload_table(self) -> None:
@@ -702,8 +753,9 @@ class App(tk.Tk):
                                        f"将下载 {len(rows)} 篇文章，预计需要 {len(rows) * 2 // 60 + 1} 分钟以上，继续吗？"):
                 return
 
-        out_dir = self.cfg.get("download_dir") or os.path.join(BASE_DIR, "downloads")
-        os.makedirs(out_dir, exist_ok=True)
+        out_dir = self._get_dir(self.dl_dir_var, "downloads")
+        if not out_dir:
+            return
         self.cfg["download_dir"] = out_dir
         save_settings(self.cfg)
 
@@ -738,9 +790,9 @@ class App(tk.Tk):
         self._run(work)
 
     def on_open_download_dir(self) -> None:
-        d = self.cfg.get("download_dir") or os.path.join(BASE_DIR, "downloads")
-        os.makedirs(d, exist_ok=True)
-        os.startfile(d)  # type: ignore[attr-defined]
+        d = self._get_dir(self.dl_dir_var, "downloads")
+        if d:
+            os.startfile(d)  # type: ignore[attr-defined]
 
     def on_export(self, kind: str) -> None:
         if not self.biz:
@@ -751,8 +803,11 @@ class App(tk.Tk):
             messagebox.showinfo(APP_NAME, "库内没有文章，请先抓取")
             return
         name = self.nickname or self.st.get_account(self.biz) or self.biz
-        out_dir = self.cfg.get("out_dir") or os.path.join(BASE_DIR, "exports")
-        os.makedirs(out_dir, exist_ok=True)
+        out_dir = self._get_dir(self.out_dir_var, "exports")
+        if not out_dir:
+            return
+        self.cfg["out_dir"] = out_dir
+        save_settings(self.cfg)
         default = exporters.default_path(out_dir, name, kind)
         path = filedialog.asksaveasfilename(
             parent=self, title="导出文章列表", initialdir=out_dir,
@@ -772,9 +827,9 @@ class App(tk.Tk):
         messagebox.showinfo(APP_NAME, f"已导出 {len(rows)} 篇：\n{path}")
 
     def on_open_dir(self) -> None:
-        out_dir = self.cfg.get("out_dir") or os.path.join(BASE_DIR, "exports")
-        os.makedirs(out_dir, exist_ok=True)
-        os.startfile(out_dir)  # type: ignore[attr-defined]
+        out_dir = self._get_dir(self.out_dir_var, "exports")
+        if out_dir:
+            os.startfile(out_dir)  # type: ignore[attr-defined]
 
 
 # ---------------------------------------------------------------- main
