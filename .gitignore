@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.spec
+
+# 构建产物
+build/
+dist/
+
+# 本地数据（含个人文章库，勿提交）
+data/
+exports/
+downloads/
+
+# 环境与系统文件
+.venv/
+venv/
+*.log
+.DS_Store
+Thumbs.db
