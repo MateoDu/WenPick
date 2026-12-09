@@ -50,7 +50,7 @@ SETTINGS_PATH = os.path.join(DATA_DIR, "settings.json")
 DB_PATH = os.path.join(DATA_DIR, "articles.db")
 
 APP_NAME = "拾文"
-APP_VERSION = "1.2"
+APP_VERSION = "1.2.1"
 
 
 # ---------------------------------------------------------------- settings
@@ -128,29 +128,43 @@ def acquire_client(biz: str, since_hours: float = 48, log=print) -> wxapi.WxClie
 def run_fetch(client: wxapi.WxClient, st: store_mod.Store, biz: str,
               delay: float, max_pages: int, incremental: bool,
               log=print, progress=None, should_stop=None) -> int:
-    """分页抓取全部文章列表。返回页数。"""
+    """分页抓取全部文章列表。返回页数。
+
+    注意：部分公众号的 can_msg_continue 字段恒为 0（即使后面仍有文章），
+    因此不能用它判断结束。改为：本页无文章 / 本页无任何新内容（本轮内重复）
+    / next_offset 不前进，三者任一成立才停止。
+    """
     known = st.known_mids(biz)
+    seen_run: set[tuple[str, str]] = set()
     start_total = st.count(biz)
     offset, page, new_total = 0, 0, 0
     while page < max_pages:
         if should_stop and should_stop():
             log("已停止抓取")
             break
-        rows, can_continue, next_offset = wxapi.fetch_page(client, offset)
+        rows, _can_continue, next_offset = wxapi.fetch_page(client, offset)
+        if not rows:
+            log("没有更多文章，已到达历史末尾")
+            break
         fresh = [r for r in rows if (r.get("mid"), r.get("idx")) not in known]
+        new_in_run = [r for r in rows if (r.get("mid"), r.get("idx")) not in seen_run]
         st.upsert_articles(biz, rows)
-        for r in fresh:
+        for r in rows:
             known.add((r.get("mid"), r.get("idx")))
+            seen_run.add((r.get("mid"), r.get("idx")))
         new_total += len(fresh)
         page += 1
         log(f"第 {page} 页：{len(rows)} 篇（新增 {len(fresh)}）")
         if progress:
             progress(page, st.count(biz))
-        if incremental and page >= 1 and not fresh:
+        if not new_in_run:
+            log("本页没有新内容，判定已到末尾")
+            break
+        if incremental and not fresh:
             log("增量模式：遇到全部已存在文章，提前结束")
             break
-        if not can_continue:
-            log("已到达历史文章末尾")
+        if next_offset <= offset:
+            log("分页位置未前进，结束")
             break
         offset = next_offset
         time.sleep(delay + random.random() * 0.8)
