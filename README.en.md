@@ -46,7 +46,7 @@ WenPick is a Windows desktop tool that reads the WeChat session credentials stor
 
 ### Option 1: Prebuilt binary (recommended)
 
-Download `WenPick-v1.2.0-win64.exe` from [Releases](https://github.com/MateoDu/WenPick/releases) and double-click. Single file, no Python required.
+Download `WenPick-v1.2.1-win64.exe` from [Releases](https://github.com/MateoDu/WenPick/releases) and double-click. Single file, no Python required.
 
 ### Option 2: Run from source
 

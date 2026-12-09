@@ -43,7 +43,7 @@
 
 ### 方式一：直接使用（推荐）
 
-前往 [Releases](https://github.com/MateoDu/WenPick/releases) 下载最新的 `WenPick-v1.2.0-win64.exe`（即拾文），双击运行。单文件，无需安装 Python。
+前往 [Releases](https://github.com/MateoDu/WenPick/releases) 下载最新的 `WenPick-v1.2.1-win64.exe`（即拾文），双击运行。单文件，无需安装 Python。
 
 ### 方式二：源码运行
 
