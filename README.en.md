@@ -1,5 +1,9 @@
 # WenPick · 拾文
 
+<p align="center">
+  <img src="assets/icon-128.png" width="96" alt="WenPick logo">
+</p>
+
 > **Ten articles a page; collect them all.**
 > A local-first extractor and archiver for WeChat Official Account articles.
 

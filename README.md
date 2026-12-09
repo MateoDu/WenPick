@@ -1,5 +1,9 @@
 # 拾文 · WenPick
 
+<p align="center">
+  <img src="assets/icon-128.png" width="96" alt="拾文 Logo">
+</p>
+
 > **一页十篇，拾文成集。**
 > 一款本地运行的微信公众号文章提取与归档工具。
 

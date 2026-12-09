@@ -286,6 +286,7 @@ class App(tk.Tk):
         self.title(f"{APP_NAME} v{APP_VERSION} · 公众号文章提取器")
         self.geometry("1180x880")
         self.minsize(1000, 720)
+        self._apply_icon()
         try:
             self.tk.call("tk", "scaling", 1.2)
         except tk.TclError:
@@ -310,6 +311,16 @@ class App(tk.Tk):
         self.after(120, self._poll_queue)
 
     # ---------- UI ----------
+    def _apply_icon(self) -> None:
+        """设置窗口/任务栏图标（源码运行与 PyInstaller 打包后都可用）。"""
+        base = getattr(sys, "_MEIPASS", BASE_DIR)
+        ico = os.path.join(base, "assets", "icon.ico")
+        try:
+            if os.path.exists(ico):
+                self.iconbitmap(ico)
+        except tk.TclError:
+            pass
+
     def _build_ui(self) -> None:
         style = ttk.Style(self)
         try:
